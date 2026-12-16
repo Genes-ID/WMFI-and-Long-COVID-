@@ -1,43 +1,57 @@
+# 05_figures.R
+# Main-text figures:
+#   Fig 2: observed WMFI scores by group (box plot) -- descriptive, so
+#          unchanged from the original submission
+#   Fig 3: predicted WMFI distributions and QQ plot, boosted vs.
+#          unvaccinated, from the revised primary model: long-COVID quantile
+#          regression adjusted for calendar time of infection, ns(df = 4),
+#          calendar time = years from Dec 1, 2021 (same model as 02_main_qr.R).
+#          Axis labels match the manuscript (Unvaccinated / Boosted).
+# (Fig 1, the flow diagram, was made in word. its numbers come from
+#  04_fig1_counts.R.)
+#
+# Output (in figures/):
+#   WMFI_boxplot.png
+#   QR_WMFI_boost_vs_none_density_calspline.png
+#   QR_WMFI_boost_vs_none_QQ_calspline.png
+# =====================================================================
+
 library(dplyr)
 library(ggplot2)
 library(quantreg)
+library(splines)
 
+source(here::here("R", "00_setup.R"))   # paths, output folders, Functions.R
+plots_dir <- figures_dir                 # set in 00_setup.R
+stopifnot(exists("prep_model_data"))
 
-source("Functions.R")
-
-# --- Paths -----------------------------------------------------------
-base_dir    <- "/Users/madelinekane/Library/CloudStorage/OneDrive-JohnsHopkins/Priya Duggal/COVID Long"
-analyst_dir <- file.path(base_dir, "Analyst Folders", "Madeline", "WMFI Analysis")
-plots_dir   <- file.path(analyst_dir, "Plots")
-
-combined <- readRDS(file.path(analyst_dir, "novid_covid_combined_clean.rds"))
+combined <- readRDS(analytic_file)
 subs     <- make_subsets(combined)
 
+lc <- subs$lc %>%
+  mutate(calendar_time = as.numeric(as.Date(infectdt) - as.Date("2021-12-01")) / 365.25)
 
-# --- Figure helpers --------------------------------------------------
+# Same participants and covariates as the calendar-adjusted main QR
+p   <- prep_model_data(lc, c(qr_covars, "calendar_time"))
+rhs <- c(setdiff(p$rhs, "calendar_time"), "ns(calendar_time, df = 4)")
+lc_cc <- p$d
 
-# Fit the adjusted QR over a fine tau grid for prediction. No bootstrap
-# summary is needed for the figures, so this is fast.
-# NOTE: formula must stay in sync with run_qr() in R/functions.R
+
+# --- Figure helpers (unchanged from the original figure script) ------
+
+# Fine tau grid for prediction; no bootstrap needed for the figure
 fit_fine_qr <- function(data, taus = seq(0.05, 0.95, 0.01)) {
-  rq(
-    cogscore ~ vacc_cat + date_diff_centered_years +
-      genderdm + survage + modified_race + educationdm + region +
-      diab_stroke + lungdis_combined + cvd_combined +
-      depression + anxiety + occupation_collapsed,
-    tau = taus, data = data, method = "br"
-  )
+  rq(reformulate(rhs, response = "cogscore"), tau = taus, data = data, method = "br")
 }
 
 # Mean predicted quantile curve with everyone counterfactually assigned
-# to one vaccine category (all other covariates as observed)
+# to one vaccine category (all other covariates, incl. calendar time, as observed)
 mean_pred_quantiles <- function(fit, data, level) {
   nd <- data
   nd$vacc_cat <- factor(level, levels = levels(data$vacc_cat))
   colMeans(predict(fit, newdata = nd), na.rm = TRUE)
 }
 
-# Long data frame of two counterfactual curves, for the density plot
 make_density_df <- function(fit, data, level_a, level_b, label_a, label_b) {
   data.frame(
     WMFI = c(mean_pred_quantiles(fit, data, level_a),
@@ -51,7 +65,7 @@ plot_density_pair <- function(density_df) {
   ggplot(density_df, aes(x = WMFI, fill = vacc)) +
     geom_density(alpha = 0.35, kernel = "epanechnikov") +
     scale_fill_manual(values = c("#F8766D", "#00BFC4")) +
-    labs(x = "Predicted WMFI", y = "Density", fill = "") +
+    labs(x = "Predicted WMFI score", y = "Density", fill = "") +
     theme_minimal(base_size = 10) +
     theme(
       legend.position = c(.97, .97),
@@ -75,36 +89,41 @@ plot_qq_pair <- function(fit, data, level_x, level_y, xlab, ylab) {
 }
 
 save_fig <- function(p, filename) {
-  ggsave(filename, plot = p, path = plots_dir,
-         width = 3.5, height = 3, dpi = 300)
+  ggsave(filename, plot = p, path = plots_dir, width = 3.5, height = 3, dpi = 300)
 }
 
 
-# --- Figure 1: Long-COVID, booster vs. no vaccine --------------------
+# --- Figure 3: Long-COVID, boosted vs. unvaccinated (calendar-adjusted) --
 
-fit_lc_fine <- fit_fine_qr(subs$lc)
+fit_lc_fine <- fit_fine_qr(lc_cc)
+
+# Sanity check: booster coefficients at the 25th/50th/75th percentiles
+# should match model C (approx. -0.7, -1.2, -2.8)
+taus_chk <- which(round(fit_lc_fine$tau, 2) %in% c(0.25, 0.50, 0.75))
+print(round(coef(fit_lc_fine)["vacc_cat3_Booster", taus_chk], 2))
 
 dens_lc <- make_density_df(
-  fit_lc_fine, subs$lc,
-  level_a = "0_None",    level_b = "3_Booster",
-  label_a = "No vaccine", label_b = "Booster"
+  fit_lc_fine, lc_cc,
+  level_a = "0_None",     level_b = "3_Booster",
+  label_a = "Unvaccinated", label_b = "Boosted"
 )
 
 p_dens_lc <- plot_density_pair(dens_lc)
 p_dens_lc
-save_fig(p_dens_lc, "QR_WMFI_boost_vs_none_density.png")
+save_fig(p_dens_lc, "QR_WMFI_boost_vs_none_density_calspline.png")
 
 p_qq_lc <- plot_qq_pair(
-  fit_lc_fine, subs$lc,
+  fit_lc_fine, lc_cc,
   level_x = "0_None", level_y = "3_Booster",
-  xlab = "No-vaccine predicted quantiles",
-  ylab = "Booster predicted quantiles"
+  xlab = "Predicted WMFI quantiles, unvaccinated",
+  ylab = "Predicted WMFI quantiles, boosted"
 )
 p_qq_lc
-save_fig(p_qq_lc, "QR_WMFI_boost_vs_none_QQ.png")
+save_fig(p_qq_lc, "QR_WMFI_boost_vs_none_QQ_calspline.png")
 
 
-# --- Figure 2: Boxplot of observed WMFI by group ---------------------
+# --- Figure 2: Box plot of observed WMFI by group ----------------------
+# (unchanged from the original submission)
 
 wmfi_df <- bind_rows(
   subs$noninfected %>% transmute(group = "never-infected",  wmfi = cogscore),
@@ -136,30 +155,3 @@ p_box <- ggplot(wmfi_df, aes(x = group, y = wmfi, fill = group)) +
 
 p_box
 save_fig(p_box, "WMFI_boxplot.png")
-
-
-# --- Supp Figure 2: Recovered-COVID, booster vs. fully vaccinated ----
-# TODO: confirm comparison levels (2_Full vs 3_Booster) and final
-# filenames before submission -- this figure was unfinished in the
-# original analysis script
-
-fit_recovered_fine <- fit_fine_qr(subs$recovered)
-
-dens_recovered <- make_density_df(
-  fit_recovered_fine, subs$recovered,
-  level_a = "2_Full",           level_b = "3_Booster",
-  label_a = "Fully vaccinated", label_b = "Booster"
-)
-
-p_dens_recovered <- plot_density_pair(dens_recovered)
-p_dens_recovered
-save_fig(p_dens_recovered, "QR_WMFI_recovered_boost_vs_full_density.png")
-
-p_qq_recovered <- plot_qq_pair(
-  fit_recovered_fine, subs$recovered,
-  level_x = "2_Full", level_y = "3_Booster",
-  xlab = "Fully-vaccinated predicted quantiles",
-  ylab = "Booster predicted quantiles"
-)
-p_qq_recovered
-save_fig(p_qq_recovered, "QR_WMFI_recovered_boost_vs_full_QQ.png")

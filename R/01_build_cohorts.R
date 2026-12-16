@@ -1,16 +1,25 @@
-# NOVID df, COVID df, combine, clean variables, write combined CSV
+# =====================================================================
+# 01_build_cohorts.R
+# Builds the analytic dataset: never-infected (NOVID) and COVID cohorts,
+# combined, with cleaned covariates.
+#
+# Input:  baseline summary files and analyst files on OneDrive
+#         (paths in 00_setup.R)
+# Output: novid_covid_combined_clean.rds (+ .csv), saved to data_dir on
+#         OneDrive
+# =====================================================================
 
 
 library(dplyr)
 library(tidyr)
 library(lubridate)
 
-# --- Paths -----------------------------------------------------------
-# All data live outside the repo. Change base_dir to your local copy.
-base_dir    <- "/Users/owner/Library/CloudStorage/OneDrive-JohnsHopkins/Priya Duggal/COVID Long"
-nc_dir      <- file.path(base_dir, "Summary Files", "Non-COVID Cohort", "November 10, 2023 (baseline)")
-covid_dir   <- file.path(base_dir, "Summary Files", "COVID Cohort", "October 23, 2023 (baseline)")
-analyst_dir <- file.path(base_dir, "Analyst Folders", "Madeline", "WMFI Analysis")
+source(here::here("R", "00_setup.R"))   # paths, output folders, Functions.R
+
+# --- Paths (on OneDrive; set in 00_setup.R) ------------------------
+nc_dir <- novid_dir
+covid_dir <- baseline_dir
+analyst_dir <- data_dir
 
 
 # --- NOVID cohort ----------------------------------------------------
@@ -35,7 +44,7 @@ novid_international <- read.csv(file.path(analyst_dir, "NOVID_international.csv"
 novid_data <- novid_cog %>%
   left_join(novid_socdem, by = "record_id") %>%
   left_join(novid_vacc,   by = "record_id") %>%
-  left_join(comorb, by = "record_id") %>%
+  left_join(novid_comorb, by = "record_id") %>%
   filter(
     !record_id %in% novid_international$record_id,
     !is.na(vaccsts.td),   # drops 205 rows missing vaccine info
@@ -162,8 +171,7 @@ combined <- combined %>%
 
 
 # --- Combine comorbidity variables -----------------------------------
-# NA only when all component variables are NA; note that a row with a mix
-# of NA and 0 components can still return NA (any 1 always returns 1)
+
 
 combined$cvd_combined <- ifelse(
   is.na(combined$cvd) & is.na(combined$chf) & is.na(combined$heartatt), NA,
@@ -218,4 +226,4 @@ write.csv(combined,
           file = file.path(analyst_dir, "novid_covid_combined_clean.csv"),
           row.names = FALSE)
 
-saveRDS(combined, file.path(analyst_dir, "novid_covid_combined_clean.rds"))
+saveRDS(combined, analytic_file)
